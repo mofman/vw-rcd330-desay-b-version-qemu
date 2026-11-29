@@ -5,7 +5,7 @@
 # dump, raised appmgr's timeouts for slow emulation and installed the apps into /storage.
 # ext4 features are limited to what the radio's 3.14 kernel supports.
 # usage: ./mksvpdisk.sh [--candidate] [--appconnect] [--stock-timeouts]
-#   default      stock SW0318: if the volume has our candidate installed (emulator/wcp-install.sh), it is
+#   default      stock SW0317: if the volume has our candidate installed (emulator/wcp-install.sh), it is
 #                undone in the image (stock carplayservice back, /svp/wcp and /storage/data/wcp removed)
 #   --candidate  stock plus our candidate from out/payload (the last ./build.sh), installed the way the update
 #                installs it: /svp/bin/carplayservice wrapper and /svp/wcp
@@ -29,9 +29,19 @@ mkdir -p "$OUT"
 if [ "$keep" = --candidate ]; then
     need_payload bin/carplayservice
 fi
-docker run --rm -e KEEP="$keep" -e APPC="$appc" -e STOCKTO="$stockto" -v "$EMU_VOLUME":/e:ro -v "$PAYLOAD":/payload:ro \
-    -v "$OUT":/o alpine:3.20 sh -c '
+need_extracted "$EXTRACTED"
+docker run --rm -e KEEP="$keep" -e APPC="$appc" -e STOCKTO="$stockto" -e EMU_VOLUME="$EMU_VOLUME" -e EXTRACTED="$EXTRACTED" -v "$EMU_VOLUME":/e:ro \
+    -v "$PAYLOAD":/payload:ro -v "$EXTRACTED/svp/bin/carplayservice":/ref:ro -v "$OUT":/o alpine:3.20 sh -c '
 set -e
+# The volume must hold the same firmware as EXTRACTED (the kernel and root file system booted with this disk):
+# its stock carplayservice is compared, from svp/wcp/stock when a candidate is installed in the volume.
+v=/e/sysroot/svp/bin/carplayservice; [ -f /e/sysroot/svp/wcp/stock/carplayservice ] && v=/e/sysroot/svp/wcp/stock/carplayservice
+if ! cmp -s "$v" /ref; then
+    echo "volume $EMU_VOLUME is from other firmware than $EXTRACTED (its /svp/bin/carplayservice differs)." >&2
+    echo "Build it from that firmware (EMU_VOLUME=NAME emulator/prepare.sh in vw-rcd330-desay-b-version-air) and" >&2
+    echo "set EMU_VOLUME=NAME here." >&2
+    exit 2
+fi
 apk add -q --no-cache e2fsprogs >/dev/null
 mkdir -p /tmp/stage
 cp -a /e/sysroot/svp /e/sysroot/storage /tmp/stage/
@@ -54,14 +64,14 @@ if [ "$KEEP" = --candidate ]; then
     chmod 755 /tmp/stage/svp/bin/carplayservice
     mkdir -p /tmp/stage/storage/data/wcp; echo 0 > /tmp/stage/storage/data/wcp/failcount
     if [ -n "$APPC" ]; then : > /tmp/stage/storage/data/wcp/appconnect-on; echo "App-Connect changes on"; fi
-    echo "svp-disk.img: stock SW0318 plus the candidate from out/payload"
+    echo "svp-disk.img: stock SW0317 plus the candidate from out/payload"
 else
-    echo "svp-disk.img: stock SW0318"
+    echo "svp-disk.img: stock SW0317"
 fi
 # The community patch (patch-emu.sh) raised three appmgr limits from 10000 ms (movw r1, #0x2710) to
 # 65535 ms (movw r1, #0xffff). Put them back, checking each word first.
 if [ -n "$STOCKTO" ]; then
-    for off in $((0x74424 - 0x8000)) $((0x73d40 - 0x8000)) $((0x73e4c - 0x8000)); do
+    for off in $((0x744f0 - 0x8000)) $((0x73e0c - 0x8000)) $((0x73f18 - 0x8000)); do  # SW0317 appmgr
         cur=$(od -An -tx1 -j $off -N4 /tmp/stage/svp/bin/appmgr | tr -d " \n")
         case $cur in
         101702e3) ;;

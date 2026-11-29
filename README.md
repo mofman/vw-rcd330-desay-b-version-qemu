@@ -4,11 +4,11 @@
 
 # vw-rcd330-desay-b-version-qemu
 
-**The Volkswagen RCD 330 (Desay) on your desk: its own SW0318 kernel and userland, booted in QEMU, screen, USB and all.**
+**The Volkswagen RCD 330 (Desay) on your desk: its own SW0317 kernel and userland, booted in QEMU, screen, USB and all.**
 
 [![QEMU](https://img.shields.io/badge/QEMU-v11.1.3-orange.svg?logo=qemu)](https://www.qemu.org/)
 [![Hosts](https://img.shields.io/badge/hosts-macOS-lightgrey.svg?logo=apple)](#setup)
-[![Firmware](https://img.shields.io/badge/firmware-SW0318-red.svg)](https://github.com/mofman/vw-rcd330-desay-b-version-air/blob/main/firmware/README.md)
+[![Firmware](https://img.shields.io/badge/firmware-SW0317-red.svg)](https://github.com/mofman/vw-rcd330-desay-b-version-air/blob/main/firmware/README.md)
 [![License](https://img.shields.io/badge/license-GPL--2.0-blue.svg)](LICENSE)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-donate-yellow.svg?logo=buymeacoffee)](https://buymeacoffee.com/mofman)
 
@@ -23,7 +23,7 @@ stack. It is the test bench for [vw-rcd330-desay-b-version-air](https://github.c
 <p align="center">
   <img src="assets/screenshot.png" alt="The faceplate page: the radio's own FM screen inside a picture of the RCD 330, its live console, and the USB devices attached to it" width="900">
   <br>
-  <em>The stock SW0318 radio app on the radio's own kernel, viewed with <code>./run.sh --hmi --faceplate</code>.</em>
+  <em>The stock SW0317 radio app on the radio's own kernel, viewed with <code>./run.sh --hmi --faceplate</code>.</em>
 </p>
 
 ## Features
@@ -70,7 +70,7 @@ brew install ninja meson pkg-config glib pixman libslirp dtc lzo
 ./build.sh                       # downloads QEMU 11.1.3 (pinned and hash-checked), adds dra7-lite, builds it
 ```
 
-**Firmware.** The machine boots the stock SW0318 kernel, device tree and root file system, unpacked by
+**Firmware.** The machine boots the stock SW0317 kernel, device tree and root file system, unpacked by
 vw-rcd330-desay-b-version-air (below): put the `.bin` in its `firmware/` and run its `scripts/unpack_firmware.sh`,
 which fills its `firmware/extracted/`. That is where this repo looks; see [its firmware README](https://github.com/mofman/vw-rcd330-desay-b-version-air/blob/main/firmware/README.md).
 
@@ -89,7 +89,7 @@ payload). Other settings are in [env.sh](env.sh).
 
 ```bash
 ./build-glfwd.sh                 # GL forwarding client and hardware shim for the radio's libraries
-./mksvpdisk.sh                   # /svp and /storage disk: stock SW0318, or --candidate for the built payload
+./mksvpdisk.sh                   # /svp and /storage disk: stock SW0317, or --candidate for the built payload
 ```
 
 ## Run

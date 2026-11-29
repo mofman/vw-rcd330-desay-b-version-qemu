@@ -1,5 +1,5 @@
 #!/bin/bash
-# Boots the RCD 330's own SW0318 kernel and userland on the dra7-lite QEMU machine, with our payload.
+# Boots the RCD 330's own SW0317 kernel and userland on the dra7-lite QEMU machine, with our payload.
 # usage: ./run.sh [EXTRACTED] [--usb VID:PID] [--modules|--wcp-init] [--auto] [--display] [--vnc] [--for SECONDS] [-- QEMU options]
 #   EXTRACTED      the unpacked stock update: os/ (uImage, dra7-mib2-g.dtb) and rootfs/; not stored in this repo.
 #                  Default: vw-rcd330-desay-b-version-air/firmware/extracted (its scripts/unpack_firmware.sh)
@@ -22,7 +22,7 @@
 #   --vnc          add the emulator screen (vnc://127.0.0.1:5902, password dongle), a USB keyboard and tablet
 #   --weston SHELL with --display or --vnc: start the radio's Weston on the screen; SHELL is desktop (test) or ivi (radio)
 #   --hmi          the radio's services and HMI (implies --vnc --net --weston ivi); needs mksvpdisk.sh and
-#                  build-glfwd.sh; (re)starts host-servers.sh itself. The disk is stock SW0318 unless it was built
+#                  build-glfwd.sh; (re)starts host-servers.sh itself. The disk is stock SW0317 unless it was built
 #                  with mksvpdisk.sh --candidate
 #   --app CMD      with --weston and --net: run CMD (a radio program) with GL forwarding (glfwd-server, from host-servers.sh)
 #   --card DIR     a virtual USB stick made from DIR (the emulator has no SD slot; the radio reads a stick the same
@@ -142,7 +142,6 @@ fi
 if [ -n "$card" ]; then
     # A FAT32 stick, made in a throwaway Alpine container; a radio/ folder goes to the stick's root as radio/.
     sub=; [ "$(basename "$card")" = radio ] && sub=radio
-    mb=$(( $(du -sm "$card" | cut -f1) + 64 ))
     mkdir -p "$OUT"
     # Copied on the Mac first, without macOS's own files: a card from the Mac carries AppleDouble "._*" files,
     # which Docker may not read from /Volumes ("Operation not permitted"), and the radio does not need them.
@@ -151,6 +150,8 @@ if [ -n "$card" ]; then
         --exclude .fseventsd --exclude .TemporaryItems "$card/" "$stage/" ||
         { echo "--card: copying $card failed" >&2; rm -rf "$stage"; exit 1; }
     trap 'rm -rf "$stage"' EXIT
+    # Sized from the copy: du on the card itself reads macOS's own folders, which it may not open.
+    mb=$(( $(du -sm "$stage" | cut -f1) + 64 ))
     docker run --rm -v "$stage":/src:ro -v "$OUT":/o -e SUB="$sub" -e MB="$mb" alpine:3.20 sh -c '
         set -e; apk add -q --no-cache dosfstools mtools >/dev/null
         rm -f /o/card.img; dd if=/dev/zero of=/o/card.img bs=1M count=$MB 2>/dev/null
