@@ -1,0 +1,298 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Desay RCD330 - B Version · QEMU</title>
+<style>
+:root {
+  --bg:#2f3136; --card:#1c1d20; --edge:#3d4046; --text:#e8e8ea; --dim:#9a9ca3; --faint:#6b6e75;
+  --ok:#5fbf77; --warn:#e0a63a; --bad:#e0573a; --accent:#e0242f;
+  color-scheme: dark;
+}
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 -apple-system, system-ui, sans-serif;
+       min-height:100dvh; padding:20px 24px 24px }
+.layout { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:24px; max-width:1700px; margin:0 auto }
+@media (max-width:1100px) { .layout { grid-template-columns:minmax(0,1fr) } }
+.left, .right { display:flex; flex-direction:column; gap:16px; min-width:0 }
+header { display:flex; align-items:center; gap:12px; min-height:32px }
+h1 { font-size:18px; font-weight:600; margin:0; flex:1 }
+.pill { display:inline-flex; align-items:center; gap:7px; color:var(--dim); font-size:13px }
+.dot { width:9px; height:9px; border-radius:50%; background:var(--faint) }
+.dot.running { background:var(--ok); box-shadow:0 0 6px var(--ok) }
+.dot.starting, .dot.paused { background:var(--warn) }
+.dot.stopped { background:var(--bad) }
+.power { font:500 12px system-ui; color:var(--text); background:transparent; border:1px solid #5a5d64;
+         border-radius:999px; padding:3px 12px; cursor:pointer }
+.power:hover:not(:disabled) { background:#3a3d43 }
+.power.danger { border-color:#7a3b33; color:#f0a497 }
+.power.danger:hover:not(:disabled) { background:#4a2a26 }
+.power:disabled { opacity:.4; cursor:default }
+
+/* The radio: the picture with the live screen behind its glass, and its hard keys */
+.radio { position:relative; width:100%; aspect-ratio:1624/969; background:transparent; align-self:center;
+         filter:drop-shadow(0 14px 28px rgba(0,0,0,.55)) drop-shadow(0 3px 6px rgba(0,0,0,.4)) }
+#plate { position:absolute; inset:0; width:100%; pointer-events:none; user-select:none }
+#screen { position:absolute; left:17.36%; top:8.67%; width:65.27%; height:64.91%; touch-action:none;
+          background:#000; cursor:crosshair }
+.radio button { position:absolute; width:10.4%; height:12.4%; background:transparent; border:0; cursor:pointer; border-radius:6px }
+.radio button:hover { background:rgba(255,255,255,.06) }
+button:focus-visible { outline:2px solid white; outline-offset:2px }
+
+.card { background:var(--card); border:1px solid var(--edge); border-radius:10px }
+.apps { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; padding:12px }
+.apps button { font:500 13px system-ui; color:var(--text); background:#2a2c31; border:1px solid #4a4d54;
+               border-radius:6px; padding:7px 12px; cursor:pointer }
+.apps button:hover { background:#383b41 }
+.hint { color:var(--dim); text-align:center; font-size:13px; padding:12px 16px; line-height:1.6 }
+.hint kbd { font:12px ui-monospace, monospace; background:#2a2c31; border:1px solid #4a4d54; border-radius:4px; padding:0 5px }
+
+/* Console */
+.console { display:flex; flex-direction:column; height:min(62dvh, 640px); min-height:320px; overflow:hidden }
+.console-head { display:flex; align-items:baseline; gap:10px; padding:10px 14px; border-bottom:1px solid var(--edge) }
+.console-head b { font-weight:600 }
+.console-head .state { color:var(--dim); font-size:13px }
+.console-head .state.live { color:var(--ok) }
+.console-head .help { margin-left:auto; color:var(--dim); font-size:12px }
+#term { flex:1; margin:0; padding:10px 14px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere;
+        font:12.5px/1.45 ui-monospace, "SF Mono", Menlo, monospace; color:#d9dadc; outline:none; cursor:text }
+#term:focus { box-shadow:inset 0 0 0 1px #5a5d64 }
+#term .cursor { background:#d9dadc; color:#000 }
+#term:not(:focus) .cursor { background:transparent; outline:1px solid #8a8c92 }
+
+/* Tiles */
+.tiles { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:16px }
+.tile { padding:12px 16px 14px }
+.tile h2 { margin:0 0 6px; font-size:11px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--dim) }
+.big { font-size:22px; font-variant-numeric:tabular-nums }
+.big small { font-size:13px; color:var(--dim); margin-left:6px }
+.tile.usb { grid-column:span 3 }
+.usb ul { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(230px,1fr)); gap:4px 16px }
+.usb li { display:flex; align-items:center; gap:8px; font-size:13px; white-space:nowrap; min-width:0; padding-left:3px }
+.usb li .name { overflow:hidden; text-overflow:ellipsis; min-width:0; flex:0 1 auto }
+.usb li .meta { overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1 1 0 }
+.usb li .dot { flex:none }
+.usb li span.meta { color:var(--faint); font-size:12px }
+.empty { color:var(--faint); font-size:13px }
+</style>
+
+<div class="layout">
+<section class="left" aria-label="Radio">
+  <header>
+    <h1>Desay RCD330 - B Version · QEMU</h1>
+    <span class="pill"><span class="dot" id="dot"></span><span id="state">starting</span></span>
+    <button class="power" id="restart" title="Reset the radio and boot it again">Restart</button>
+    <button class="power danger" id="poweroff" title="End the emulator">Power off</button>
+  </header>
+  <div class="radio" role="group" aria-label="RCD 330 radio">
+    <canvas id="screen" width="800" height="480" aria-label="Radio touchscreen"></canvas>
+    <img id="plate" src="/plate" alt="" draggable="false">
+    <button aria-label="Radio" title="Radio" data-app="62" style="left:2.8%;top:4.8%"></button>
+    <button aria-label="Media" title="Media" data-app="151" style="left:2.8%;top:18%"></button>
+    <button aria-label="Phone" title="Phone" data-app="66" style="left:86.8%;top:4.8%"></button>
+    <button aria-label="App" title="App" data-app="154" style="left:86.8%;top:18%"></button>
+    <button aria-label="Setup" title="Setup" data-app="41" style="left:86.8%;top:31.3%"></button>
+  </div>
+  <nav class="card apps" aria-label="More radio apps">
+    <button data-app="152">Car</button>
+    <button data-app="153">Climate</button>
+    <button data-app="47">Update</button>
+    <button data-app="48">Service mode</button>
+    <button data-app="155">Engineering menu</button>
+  </nav>
+  <div class="card hint">
+    Click or drag on the screen to touch it · the keys beside the screen and the buttons above open apps (with <kbd>--hmi</kbd>)<br>
+    Click the console to type into the radio's shell · <kbd>Ctrl-C</kbd> there goes to the radio
+  </div>
+</section>
+
+<section class="right" aria-label="Console and status">
+  <header></header>
+  <div class="card console">
+    <div class="console-head">
+      <b>console</b><span class="state" id="constate">connecting</span>
+      <span class="help">ttyS2 · click to type</span>
+    </div>
+    <pre id="term" tabindex="0" aria-label="Radio console" aria-live="off"></pre>
+  </div>
+  <div class="tiles">
+    <div class="card tile"><h2>Screen</h2><div class="big"><span id="fps">–</span><small>fps</small></div></div>
+    <div class="card tile"><h2>Up</h2><div class="big"><span id="uptime">–</span></div></div>
+    <div class="card tile"><h2>Console</h2><div class="big"><span id="lines">0</span><small>lines</small></div></div>
+    <div class="card tile usb"><h2>USB devices on the radio</h2><ul id="usb"><li class="empty">–</li></ul></div>
+  </div>
+</section>
+</div>
+
+<script>
+// ---- Screen: fetch frames from QEMU, count them for the fps tile
+const canvas = document.getElementById('screen');
+const context = canvas.getContext('2d');
+let frames = 0;
+async function refresh() {
+  try {
+    const response = await fetch('/screen');
+    if (response.ok) {
+      const image = await createImageBitmap(await response.blob());
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      image.close();
+      frames++;
+    }
+  } catch {} finally { setTimeout(refresh, document.hidden ? 1000 : 75); }
+}
+refresh();
+setInterval(() => { document.getElementById('fps').textContent = frames; frames = 0; }, 1000);
+
+// ---- Hard keys and app buttons
+for (const button of document.querySelectorAll('[data-app]')) {
+  button.onclick = () => fetch('/app/' + button.dataset.app, {method:'POST'});
+}
+
+// ---- Touch
+let pending = Promise.resolve();
+function touch(event, action) {
+  const rect = canvas.getBoundingClientRect();
+  const coord = v => Math.round(32767 * Math.max(0, Math.min(1, v)));
+  const x = coord((event.clientX - rect.left) / rect.width);
+  const y = coord((event.clientY - rect.top) / rect.height);
+  pending = pending.catch(() => {}).then(() => fetch('/touch/' + [x,y,action].join('/'), {method:'POST'}));
+}
+canvas.onpointerdown = event => {
+  if (!event.isPrimary || event.button !== 0) return;
+  canvas.setPointerCapture(event.pointerId);
+  touch(event, 'down');
+};
+canvas.onpointermove = event => { if (canvas.hasPointerCapture(event.pointerId)) touch(event, 'move'); };
+canvas.onpointerup = canvas.onpointercancel = event => {
+  if (canvas.hasPointerCapture(event.pointerId)) touch(event, 'up');
+};
+
+// ---- Console: a small line-based terminal (CR, LF, backspace; colour and cursor codes are dropped)
+const term = document.getElementById('term');
+const MAX_LINES = 5000;
+let lines = [''], col = 0, escape = '', drawQueued = false;
+function write(text) {
+  for (const ch of text) {
+    if (escape) {                         // inside an escape sequence: wait for its final byte
+      escape += ch;
+      if (escape.length === 2 && ch !== '[' && ch !== ']') escape = '';
+      else if (escape[1] === '[' && /[@-~]/.test(ch) && escape.length > 2) escape = '';
+      else if (escape[1] === ']' && (ch === '\x07' || escape.endsWith('\x1b\\'))) escape = '';
+      else if (escape.length > 64) escape = '';
+      continue;
+    }
+    if (ch === '\x1b') { escape = ch; continue; }
+    if (ch === '\n') { lines.push(''); col = 0; continue; }
+    if (ch === '\r') { col = 0; continue; }
+    if (ch === '\b') { col = Math.max(0, col - 1); continue; }
+    if (ch === '\t') { const n = 8 - (col % 8); for (let i = 0; i < n; i++) put(' '); continue; }
+    if (ch < ' ' || ch === '\x7f') continue;
+    put(ch);
+  }
+  if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES);
+  if (!drawQueued) { drawQueued = true; requestAnimationFrame(draw); }
+}
+function put(ch) {
+  const line = lines[lines.length - 1];
+  lines[lines.length - 1] = line.length > col ? line.slice(0, col) + ch + line.slice(col + 1)
+                                              : line + ' '.repeat(col - line.length) + ch;
+  col++;
+}
+function draw() {
+  drawQueued = false;
+  const atBottom = term.scrollHeight - term.scrollTop - term.clientHeight < 40;
+  const last = lines[lines.length - 1];
+  term.textContent = lines.slice(0, -1).join('\n') + (lines.length > 1 ? '\n' : '') + last.slice(0, col);
+  const cursor = document.createElement('span');
+  cursor.className = 'cursor';
+  cursor.textContent = last[col] || ' ';
+  term.append(cursor, last.slice(col + 1));
+  document.getElementById('lines').textContent = lines.length.toLocaleString();
+  if (atBottom) term.scrollTop = term.scrollHeight;
+}
+function setConsoleState(live) {
+  const el = document.getElementById('constate');
+  el.textContent = live ? 'live' : 'not connected';
+  el.classList.toggle('live', live);
+}
+const events = new EventSource('/console');
+events.onmessage = event => {
+  const message = JSON.parse(event.data);
+  if (message.reset) { lines = ['']; col = 0; escape = ''; }
+  write(message.text);
+  setConsoleState(message.live);
+};
+events.onerror = () => setConsoleState(false);
+
+// Keystrokes: sent as the bytes a terminal would send, in order.
+let outbox = '', sending = false;
+async function flush() {
+  if (sending || !outbox) return;
+  sending = true;
+  const data = outbox.slice(0, 4096); outbox = outbox.slice(data.length);
+  try { await fetch('/console', {method:'POST', body:data}); } catch {}
+  sending = false;
+  flush();
+}
+function send(text) { outbox += text; flush(); }
+const KEYS = { Enter:'\r', Backspace:'\x7f', Tab:'\t', Escape:'\x1b', ArrowUp:'\x1b[A', ArrowDown:'\x1b[B',
+               ArrowRight:'\x1b[C', ArrowLeft:'\x1b[D', Home:'\x1b[H', End:'\x1b[F', Delete:'\x1b[3~' };
+term.addEventListener('keydown', event => {
+  if (event.metaKey) return;                              // leave Cmd-C, Cmd-V and friends to the browser
+  let data = null;
+  if (event.ctrlKey && event.key.length === 1 && /[a-z@\[\\\]^_]/i.test(event.key)) {
+    data = String.fromCharCode(event.key.toUpperCase().charCodeAt(0) & 0x1f);
+  } else if (KEYS[event.key]) data = KEYS[event.key];
+  else if (event.key.length === 1 && !event.ctrlKey && !event.altKey) data = event.key;
+  if (data !== null) { event.preventDefault(); send(data); }
+});
+term.addEventListener('paste', event => {
+  event.preventDefault();
+  send(event.clipboardData.getData('text').replace(/\r?\n/g, '\r'));
+});
+term.addEventListener('mouseup', () => { if (!getSelection().toString()) term.focus(); });
+
+// ---- Restart and power off
+async function power(action, question) {
+  if (!confirm(question)) return;
+  const response = await fetch('/power/' + action, {method:'POST'}).catch(() => null);
+  if (response && !response.ok) alert('The emulator did not accept that (' + response.status + ').');
+  poll(true);
+}
+document.getElementById('restart').onclick = () =>
+  power('restart', 'Restart the radio? It resets and boots again, as if powered off and on.');
+document.getElementById('poweroff').onclick = () =>
+  power('off', 'Power off? This ends the emulator; start it again with run.sh.');
+
+// ---- Status: QEMU's state, time up and the USB devices attached to the radio
+function duration(s) {
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
+  return h ? `${h}h ${m}m` : m ? `${m}m ${sec}s` : `${sec}s`;
+}
+let pollTimer;
+async function poll(once) {
+  try {
+    const status = await (await fetch('/status')).json();
+    document.getElementById('dot').className = 'dot ' + status.state;
+    document.getElementById('state').textContent = status.state;
+    for (const id of ['restart', 'poweroff']) document.getElementById(id).disabled = status.state === 'stopped' || status.state === 'starting';
+    document.getElementById('uptime').textContent = status.uptime ? duration(status.uptime) : '–';
+    const list = document.getElementById('usb');
+    list.replaceChildren(...(status.usb.length ? status.usb.map(device => {
+      const li = document.createElement('li');
+      const dot = document.createElement('span'); dot.className = 'dot running';
+      const meta = document.createElement('span'); meta.className = 'meta';
+      meta.textContent = `port ${device.port} · ${device.speed} Mb/s${device.id ? ' · ' + device.id : ''}`;
+      const name = document.createElement('span'); name.className = 'name';
+      name.textContent = device.product || 'USB device';
+      li.append(dot, name, meta);
+      li.title = name.textContent + ' · ' + meta.textContent;
+      return li;
+    }) : [Object.assign(document.createElement('li'), {className:'empty', textContent:'none'})]));
+  } catch {
+    document.getElementById('dot').className = 'dot stopped';
+    document.getElementById('state').textContent = 'stopped';
+  }
+  if (!once) pollTimer = setTimeout(poll, 2000);
+}
+poll();
+</script>

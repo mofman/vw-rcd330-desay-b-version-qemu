@@ -1,0 +1,8 @@
+# Build output, including anything derived from the radio's firmware.
+/out/
+# Stock firmware stays local; it lives in vw-rcd330-desay-b-version-air/firmware (a copy kept here is ignored).
+/firmware/
+.DS_Store
+__pycache__/
+# A test card for --card (station logos are third-party artwork; keep them local).
+/radio/

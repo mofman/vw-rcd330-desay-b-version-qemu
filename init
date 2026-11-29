@@ -1,0 +1,158 @@
+#!/bin/sh
+# /init of the dra7-lite initramfs: the radio's own kernel and userland, with our payload at /svp/wcp.
+# Kernel command line options (run.sh sets them):
+#   wcptest=init   run our real wcp-init (as carplayservice would) and print its logs
+#   wcptest=bt     start fake-carplay and our wcp-init in the background, then the shell
+#   wcpauto        power off afterwards instead of opening a shell
+export PATH=/svp/wcp/bin:/sbin:/bin:/usr/sbin:/usr/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mount -t tmpfs tmpfs /tmp
+mount -t tmpfs tmpfs /run
+mkdir -p /dev/pts /storage/data/wcp /tmp/run && mount -t devpts devpts /dev/pts
+hostname dra7-lite
+ifconfig lo 127.0.0.1 up   # the radio's services talk over RCF on 127.0.0.1
+# Emulator-only screen, keyboard and tablet (run.sh --vnc). The fb console shows on the screen.
+if [ -f /emu/emufb.ko ]; then
+    insmod /emu/emufb.ko
+    modprobe usbhid; modprobe hid-generic
+fi
+
+echo "== dra7-lite: radio kernel $(uname -r), radio userland"
+# The radio's USB start-up (/etc/init.d/usb.sh), plus the host and storage drivers its udev would load.
+for m in phy-omap-usb2 phy-ti-pipe3 dwc3-omap dwc3 xhci-plat-hcd usb-storage sd_mod; do
+    modprobe "$m" || echo "modprobe $m: failed ($?)"
+done
+sleep 3
+# emunet: QEMU's USB network adapter (run.sh --net) with the radio's cdc_ether; the Mac is 10.0.2.2.
+if grep -q emunet /proc/cmdline; then
+    modprobe usbnet; modprobe cdc_ether; sleep 2
+    for i in $(ls /sys/class/net); do
+        [ "$(readlink -f /sys/class/net/$i/device/driver 2>/dev/null | sed 's#.*/##')" = cdc_ether ] || continue
+        ifconfig "$i" 10.0.2.15 netmask 255.255.255.0 up && route add default gw 10.0.2.2
+        echo "== network: $i 10.0.2.15, Mac at 10.0.2.2"
+    done
+fi
+# emuhmi: the radio's /svp and /storage from the emulator disk (run.sh --hmi, mksvpdisk.sh)
+if grep -q emuhmi /proc/cmdline; then
+    mkdir -p /mnt/emu
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        for d in /dev/sd?; do
+            [ -b "$d" ] && mount -t ext4 "$d" /mnt/emu 2>/dev/null && [ -d /mnt/emu/svp ] && break 2
+            umount /mnt/emu 2>/dev/null
+        done
+        sleep 1
+    done
+    if [ -d /mnt/emu/svp ]; then
+        mount -o bind /mnt/emu/svp /svp && mount -o bind /mnt/emu/storage /storage
+        echo "== /svp and /storage mounted from the emulator disk"
+    else
+        echo "== emulator disk not found"
+    fi
+fi
+echo "== USB devices"
+for d in /sys/bus/usb/devices/*; do
+    [ -r "$d/idVendor" ] || continue
+    drv=$(basename "$(readlink "$d/${d##*/}:1.0/driver" 2>/dev/null)" 2>/dev/null)
+    echo "${d##*/} $(cat "$d/idVendor"):$(cat "$d/idProduct") speed=$(cat "$d/speed") $(cat "$d/product" 2>/dev/null) [${drv:-none}]"
+done
+
+case " $(cat /proc/cmdline) " in
+*" wcptest=modules "*)
+    # The same loads, in the same order, as wcp-init once it has found a dongle; then unload them all.
+    . /svp/wcp/wcp.conf
+    echo "== loading our modules (no dongle needed)"
+    modprobe bluetooth && echo "bluetooth (stock): ok"
+    for m in cfg80211 btusb rfcomm; do
+        insmod "/svp/wcp/modules/$m.ko" && echo "$m: ok" || echo "$m: FAILED ($?)"
+    done
+    insmod /svp/wcp/modules/8821cu.ko ifname="$WCP_IFACE" && echo "8821cu: ok" || echo "8821cu: FAILED ($?)"
+    echo "== modules"; lsmod
+    echo "== unloading"
+    for m in 8821cu rfcomm btusb cfg80211 bluetooth; do rmmod "$m" && echo "$m: unloaded" || echo "$m: unload FAILED"; done
+    ;;
+*" wcptest=bt "*)
+    echo "== starting fake-carplay and /svp/wcp/wcp-init in the background (log: /storage/data/wcp/wcp.log)"
+    /emu/fake-carplay > /tmp/fake-carplay.log 2>&1 &
+    /bin/sh /svp/wcp/wcp-init </dev/null > /tmp/wcp-init.out 2>&1 &
+    ;;
+*" wcptest=hotplug "*)
+    # Plug-in test (test-hotplug.py): the radio's own udevd, rules and mount scripts, with /var
+    # and /media in RAM and /var/run -> /run as on the radio, then our service wrapper started as procguard
+    # starts it. The stock CarPlay service itself cannot run here; the wrapper's wcp-init runs as on the radio.
+    mkdir -p /var /media && mount -t tmpfs tmpfs /var && mount -t tmpfs tmpfs /media
+    mkdir -p /var/volatile/log /var/volatile/tmp && ln -s /run /var/run && ln -s /var/volatile/log /var/log
+    /etc/init.d/filesystem.sh   # the radio's Tuxera FAT and exFAT drivers, which its mount.sh uses
+    /etc/init.d/udev start
+    udevadm trigger --action=add; udevadm settle --timeout=20
+    mkdir -p /storage/data/wcp
+    [ -f /emu/test-wcp.conf ] && cp /emu/test-wcp.conf /storage/data/wcp/wcp.conf
+    echo 0 > /storage/data/wcp/failcount
+    grep -q wcpoff /proc/cmdline && : > /storage/data/wcp/wcp-off
+    echo "== starting the service wrapper (/emu/carplayservice), as procguard would"
+    /bin/sh /emu/carplayservice </dev/null > /tmp/carplayservice.out 2>&1 &
+    ;;
+*" wcptest=init "*)
+    echo "== running /svp/wcp/wcp-init"
+    /bin/sh /svp/wcp/wcp-init </dev/null
+    echo "== wcp-init exited ($?)"
+    for f in /storage/data/wcp/wcp.log /storage/data/wcp/hostapd.log; do
+        [ -s "$f" ] && { echo "== $f"; cat "$f"; }
+    done
+    echo "== modules"; lsmod
+    echo "== network and Bluetooth"; ip link; hciconfig -a
+    ;;
+esac
+echo "== kernel messages since USB start"
+dmesg | grep -iE 'usb|xhci|dwc3|scsi|sd[a-z]|8821|rtw|cfg80211|bluetooth|btusb|hci|rfcomm|oops|bug|panic|warn' | tail -60
+
+case " $(cat /proc/cmdline) " in *" wcpauto "*) sync; poweroff -f ;; esac
+# emuweston=desktop|ivi: the radio's own Weston 1.9 on the emulator screen, with software rendering
+# (fbdev backend, pixman) instead of the radio's GPU. desktop shows Weston's test desktop; ivi uses the
+# radio's /etc/xdg/weston/weston.ini (ivi-shell), as the radio does.
+weston_shell=$(sed -n 's/.*emuweston=\([a-z]*\).*/\1/p' /proc/cmdline)
+if [ -n "$weston_shell" ] && [ -e /dev/fb0 ]; then
+    echo "== starting udevd and Weston ($weston_shell)"
+    # As the radio boots: /var and /media in RAM, /var/run -> /run (udev's runtime folder is /var/run/udev),
+    # the Tuxera FAT and exFAT drivers its mount.sh uses, and udevd through its own init script.
+    if [ ! -e /var/run ]; then
+        mkdir -p /var /media && mount -t tmpfs tmpfs /var && mount -t tmpfs tmpfs /media
+        mkdir -p /var/volatile/log /var/volatile/tmp && ln -s /run /var/run && ln -s /var/volatile/log /var/log
+    fi
+    /etc/init.d/filesystem.sh
+    /etc/init.d/udev start
+    udevadm trigger --action=add; udevadm settle --timeout=10
+    export XDG_RUNTIME_DIR=/tmp/weston/0-runtime-dir
+    mkdir -p $XDG_RUNTIME_DIR; chmod 0700 $XDG_RUNTIME_DIR
+    cfg=
+    if [ "$weston_shell" = desktop ]; then
+        printf '[core]\nshell=desktop-shell.so\n[shell]\nlocking=false\n' > /tmp/weston-desktop.ini
+        cfg=--config=/tmp/weston-desktop.ini
+    fi
+    weston --backend=fbdev-backend.so --tty=1 --idle-time=0 $cfg --log=/tmp/weston.log &
+    weston_pid=$!
+    # Weston creates its display socket during startup. Keep the old deadline for slow boots.
+    remaining=40
+    while [ ! -S "$XDG_RUNTIME_DIR/wayland-0" ] && kill -0 "$weston_pid" 2>/dev/null && [ "$remaining" -gt 0 ]; do
+        sleep 1
+        remaining=$((remaining - 1))
+    done
+    # emuapp=PROGRAM: one radio program drawing through GL forwarding (libglfwd, server on the Mac side).
+    app=$(sed -n 's/.*emuapp=\([^ ]*\).*/\1/p' /proc/cmdline)
+    if [ -n "$app" ] && [ -f /emu/libglfwd.so ]; then
+        echo "== starting $app with GL forwarding"
+        WAYLAND_DISPLAY=wayland-0 LD_PRELOAD=/emu/libglfwd.so MIB2_GLFWD=1 MIB2_GLFWD_SOCK=tcp:10.0.2.2:7100 \
+            "$app" > /tmp/app.log 2>&1 &
+        sleep 60; echo "== /tmp/app.log"; tail -40 /tmp/app.log
+    fi
+    if grep -q emuhmi /proc/cmdline && [ -x /emu/hmi.sh ]; then
+        echo "== starting the radio's services and HMI (/emu/hmi.sh, logs in /tmp/log)"
+        /emu/hmi.sh > /tmp/hmi.log 2>&1 &
+    fi
+    echo "== /tmp/weston.log"; cat /tmp/weston.log; ps | grep -c "[w]eston --backend" | sed "s/^/weston processes running: /"
+fi
+echo "== shell (radio busybox). 'poweroff -f' to quit."
+# A second shell on the emulator screen (tty1), typed into with the VNC keyboard (not while Weston has it).
+[ -e /dev/fb0 ] && [ -z "$weston_shell" ] && (while :; do setsid sh -c 'exec sh -l </dev/tty1 >/dev/tty1 2>&1'; sleep 1; done) &
+while :; do setsid sh -c 'exec sh -l </dev/ttyS2 >/dev/ttyS2 2>&1' || sh; done

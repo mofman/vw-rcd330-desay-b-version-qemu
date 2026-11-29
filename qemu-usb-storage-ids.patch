@@ -1,0 +1,42 @@
+diff -ru a/hw/usb/dev-storage-classic.c b/hw/usb/dev-storage-classic.c
+--- a/hw/usb/dev-storage-classic.c
++++ b/hw/usb/dev-storage-classic.c
+@@ -52,6 +52,17 @@
+     blk_detach_dev(blk, DEVICE(s));
+     s->conf.blk = NULL;
+ 
++    if (s->vendorid || s->productid) {
++        /* dra7-emu: stand in for a device with that ID, such as a Wi-Fi dongle's driver disk */
++        USBDesc *d = g_memdup2(usb_device_get_usb_desc(dev), sizeof(*d));
++        if (s->vendorid) {
++            d->id.idVendor = s->vendorid;
++        }
++        if (s->productid) {
++            d->id.idProduct = s->productid;
++        }
++        dev->usb_desc = d;
++    }
+     usb_desc_create_serial(dev);
+     usb_desc_init(dev);
+     dev->flags |= (1 << USB_DEV_FLAG_IS_SCSI_STORAGE);
+@@ -72,6 +83,8 @@
+     DEFINE_BLOCK_ERROR_PROPERTIES(MSDState, conf),
+     DEFINE_PROP_BOOL("removable", MSDState, removable, false),
+     DEFINE_PROP_BOOL("commandlog", MSDState, commandlog, false),
++    DEFINE_PROP_UINT16("vendorid", MSDState, vendorid, 0),
++    DEFINE_PROP_UINT16("productid", MSDState, productid, 0),
+ };
+ 
+ static void usb_msd_class_storage_initfn(ObjectClass *klass, const void *data)
+diff -ru a/include/hw/usb/msd.h b/include/hw/usb/msd.h
+--- a/include/hw/usb/msd.h
++++ b/include/hw/usb/msd.h
+@@ -39,6 +39,8 @@
+     BlockConf conf;
+     bool removable;
+     bool commandlog;
++    uint16_t vendorid;   /* dra7-emu: report this USB ID instead of QEMU's (0 = QEMU's own) */
++    uint16_t productid;
+     SCSIDevice *scsi_dev;
+     bool needs_reset;
+ };

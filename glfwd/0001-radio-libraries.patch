@@ -1,0 +1,198 @@
+--- a/glfwd/glfwd-client.c	2026-11-20 10:59:43
++++ b/glfwd/glfwd-client.c	2026-11-20 11:00:52
+@@ -10,13 +10,18 @@
+ //   Active if MIB2_GLFWD=1, the server is reachable and the process is not listed in MIB2_GLFWD_DENY.
+ //   Otherwise every call is passed through to the real implementation (Mesa, via the shim).
+ //
+-//   MIB2_GLFWD_SOCK = <unix socket path> (default /tmp/run/emu/glfwd.sock)
++//   MIB2_GLFWD_SOCK = <unix socket path> (default /tmp/run/emu/glfwd.sock), or tcp:<ip>:<port>
+ //
++//   vw-rcd330-desay-b-version-qemu port to the radio's own libraries, for the full-system
++//   emulator: TCP to the server, no wl_proxy_create_wrapper (the radio's libwayland-client predates it),
++//   and our own wl_egl_window_* (the radio's come from the PowerVR driver, with a different layout).
++//
+ //**********************************************************
+ 
+ #define _GNU_SOURCE
+ 
+ #include <dlfcn.h>
++#include <fcntl.h>
+ #include <errno.h>
+ #include <poll.h>
+ #include <pthread.h>
+@@ -27,6 +32,9 @@
+ #include <sys/mman.h>
+ #include <sys/socket.h>
+ #include <sys/un.h>
++#include <arpa/inet.h>
++#include <netinet/in.h>
++#include <netinet/tcp.h>
+ #include <unistd.h>
+ #include <EGL/egl.h>
+ #include <GLES2/gl2.h>
+@@ -212,6 +220,35 @@
+ static int connectServer(void)
+ {
+ 	const char *path = getenv("MIB2_GLFWD_SOCK");
++
++	if (path && strncmp(path, "tcp:", 4) == 0)
++	{
++		char host[64];
++		const char *colon = strrchr(path + 4, ':');
++		struct sockaddr_in in = { .sin_family = AF_INET };
++		int one = 1, tcp;
++
++		if (!colon || (size_t)(colon - path - 4) >= sizeof(host))
++		{
++			return -1;
++		}
++		memcpy(host, path + 4, colon - path - 4);
++		host[colon - path - 4] = 0;
++		in.sin_port = htons(atoi(colon + 1));
++		tcp = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
++		if (tcp < 0 || inet_pton(AF_INET, host, &in.sin_addr) != 1 ||
++		    connect(tcp, (struct sockaddr *)&in, sizeof(in)) != 0)
++		{
++			if (tcp >= 0)
++			{
++				close(tcp);
++			}
++			return -1;
++		}
++		setsockopt(tcp, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
++		return tcp;
++	}
++
+ 	struct sockaddr_un address = { .sun_family = AF_UNIX };
+ 	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+ 
+@@ -1047,10 +1084,10 @@
+ 
+ 	eventQueue = wl_display_create_queue(waylandDisplay);
+ 
+-	struct wl_display *wrapper = wl_proxy_create_wrapper(waylandDisplay);
+-	wl_proxy_set_queue((struct wl_proxy *)wrapper, eventQueue);
+-	struct wl_registry *registry = wl_display_get_registry(wrapper);
+-	wl_proxy_wrapper_destroy(wrapper);
++	// No proxy wrappers in the radio's libwayland-client: move the registry to our queue right away. The
++	// globals arrive in reply to get_registry, so only a concurrent reader in another thread could take them.
++	struct wl_registry *registry = wl_display_get_registry(waylandDisplay);
++	wl_proxy_set_queue((struct wl_proxy *)registry, eventQueue);
+ 
+ 	wl_registry_add_listener(registry, &registryListener, NULL);
+ 	wl_display_roundtrip_queue(waylandDisplay, eventQueue);
+@@ -1134,7 +1171,15 @@
+ 	size_t imageSize = (size_t)width * height * 4;
+ 	surface->poolSize = imageSize * BUFFER_COUNT;
+ 
+-	int fd = memfd_create("glfwd", MFD_CLOEXEC);
++	// No memfd_create on the radio (kernel 3.14, glibc 2.15): an unlinked file in XDG_RUNTIME_DIR (tmpfs).
++	const char *runtimeDir = getenv("XDG_RUNTIME_DIR");
++	char shmPath[256];
++	snprintf(shmPath, sizeof(shmPath), "%s/glfwd-XXXXXX", runtimeDir ? runtimeDir : "/tmp");
++	int fd = mkostemp(shmPath, O_CLOEXEC);
++	if (fd >= 0)
++	{
++		unlink(shmPath);
++	}
+ 
+ 	if (fd < 0 || ftruncate(fd, (off_t)surface->poolSize) != 0)
+ 	{
+@@ -1428,8 +1473,8 @@
+ 	struct clientSurface *surface = createSurface(eglWindow->width, eglWindow->height);
+ 
+ 	surface->eglWindow = eglWindow;
+-	surface->waylandSurface = wl_proxy_create_wrapper(eglWindow->surface);
+-	wl_proxy_set_queue((struct wl_proxy *)surface->waylandSurface, eventQueue);
++	// The app's own surface: requests only. Our frame callbacks are moved to our queue when created.
++	surface->waylandSurface = eglWindow->surface;
+ 
+ 	surface->width = surface->height = 0;
+ 
+@@ -1494,10 +1539,6 @@
+ 		wl_callback_destroy(clientSurface->frameCallback);
+ 	}
+ 
+-	if (clientSurface->waylandSurface)
+-	{
+-		wl_proxy_wrapper_destroy(clientSurface->waylandSurface);
+-	}
+ 
+ 	free(clientSurface);
+ 
+@@ -1813,6 +1854,8 @@
+ 	if (clientSurface->swapInterval)
+ 	{
+ 		clientSurface->frameCallback = wl_surface_frame(clientSurface->waylandSurface);
++		// before the commit below, so no frame event can reach the app's queue first
++		wl_proxy_set_queue((struct wl_proxy *)clientSurface->frameCallback, eventQueue);
+ 		wl_callback_add_listener(clientSurface->frameCallback, &frameListener, clientSurface);
+ 	}
+ 
+@@ -1958,3 +2001,66 @@
+ }
+ 
+ //-----------------------------------------------------------------------------------------------------------------------------------------------------------
++
++//-----------------------------------------------------------------------------------------------------------------------------------------------------------
++// wl_egl_window (rcd330 port) -> the radio's wl_egl_window_* come from the PowerVR driver with its own layout;
++// preloaded, these replace them, so every window has the layout eglCreateWindowSurface above expects.
++//-----------------------------------------------------------------------------------------------------------------------------------------------------------
++
++struct wl_egl_window *wl_egl_window_create(struct wl_surface *waylandSurface, int width, int height)
++{
++	struct wl_egl_window_v3 *window = calloc(1, sizeof(*window));
++
++	if (!window)
++	{
++		return NULL;
++	}
++	*(intptr_t *)&window->version = 3;
++	window->surface = waylandSurface;
++	window->width = width;
++	window->height = height;
++	return (struct wl_egl_window *)window;
++}
++
++void wl_egl_window_destroy(struct wl_egl_window *eglWindow)
++{
++	struct wl_egl_window_v3 *window = (struct wl_egl_window_v3 *)eglWindow;
++
++	if (window && window->destroy_window_callback)
++	{
++		window->destroy_window_callback(window->driver_private);
++	}
++	free(window);
++}
++
++void wl_egl_window_resize(struct wl_egl_window *eglWindow, int width, int height, int dx, int dy)
++{
++	struct wl_egl_window_v3 *window = (struct wl_egl_window_v3 *)eglWindow;
++
++	if (!window || (window->width == width && window->height == height && !dx && !dy))
++	{
++		return;
++	}
++	window->width = width;
++	window->height = height;
++	window->dx = dx;
++	window->dy = dy;
++	if (window->resize_callback)
++	{
++		window->resize_callback(eglWindow, window->driver_private);
++	}
++}
++
++void wl_egl_window_get_attached_size(struct wl_egl_window *eglWindow, int *width, int *height)
++{
++	struct wl_egl_window_v3 *window = (struct wl_egl_window_v3 *)eglWindow;
++
++	if (width)
++	{
++		*width = window->attached_width;
++	}
++	if (height)
++	{
++		*height = window->attached_height;
++	}
++}
