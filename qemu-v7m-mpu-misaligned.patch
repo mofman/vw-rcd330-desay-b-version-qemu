@@ -1,0 +1,22 @@
+--- a/target/arm/ptw.c	2026-12-09 02:14:39
++++ b/target/arm/ptw.c	2026-12-09 02:16:39
+@@ -2762,13 +2762,12 @@
+             rsize++;
+             rmask = (1ull << rsize) - 1;
+ 
+-            if (base & rmask) {
+-                qemu_log_mask(LOG_GUEST_ERROR,
+-                              "DRBAR[%d]: 0x%" PRIx32 " misaligned "
+-                              "to DRSR region size, mask = 0x%" PRIx32 "\n",
+-                              n, base, rmask);
+-                continue;
+-            }
++            /*
++             * dra7-emu: the MPU compares only address bits above the region size, so a misaligned
++             * base acts as if aligned down (the RCD 330 MCU firmware relies on it). Not logged: it
++             * would be logged on every translation.
++             */
++            base &= ~rmask;
+ 
+             if (address < base || address > base + rmask) {
+                 /*

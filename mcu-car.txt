@@ -1,0 +1,4 @@
+# The car, for mcu-link.py --car (mcu-real.sh uses it by default): frames the MCU needs from the car's CAN, sent
+# periodically. Lines: PERIOD_MS BUS ID DATA... (see docs/mcu-link.md, "CAN and network management").
+100 0 575 03 00 00 00 00 00 00 00   # ignition on: byte 0 bit 0 key in, bit 1 ignition (MCU -> 7341 02)
+100 0 655 00 00 00 00 00 00 00 00   # with the ignition, starts the MCU's BAP stack (cluster link on 0x66C/0x67C)

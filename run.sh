@@ -132,7 +132,8 @@ if [ -n "${hmi:-}" ]; then
     # fake-carplay -c REQUEST talks to the real control socket here (as wcpd does), for tests by hand.
     [ -f "$OUT/fake-carplay" ] || "$HERE/build-fakecp.sh"
     cp "$OUT/fake-carplay" "$OUT/emu/"
-    # A fresh render server and MCU simulator for every boot: mcu-sim.py sends "power on" only once per
+    # A fresh render server and MCU (radio.bin on samv71-lite, or mcu-sim.py with MCU_REAL=0) for every boot: the
+    # MCU powers the radio on once per session, and mcu-sim.py sends "power on" only once per
     # session, so a reused one leaves the radio off (black screen).
     "$HERE/host-servers.sh" >/dev/null
     # snapshot=on: the disk image stays as built; changes last only for this run

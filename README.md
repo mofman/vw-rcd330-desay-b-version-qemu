@@ -36,6 +36,10 @@ stack. It is the test bench for [vw-rcd330-desay-b-version-air](https://github.c
   them over VNC or inside a faceplate in the browser (`--faceplate`).
 - **Scripted tests.** Dongle plug-in and SSH tests boot the machine, drive it over the QEMU monitor and console,
   and report pass/fail.
+- **The MCU too.** `samv71-lite` runs the radio's own MCU firmware (`radio.bin`) and joins it to the radio over
+  the real SPI protocol (the default with `--hmi`; `MCU_REAL=0` for the old simulator), with a simulated car on its
+  CAN bus: test a changed `radio.bin` for crashes and resets before flashing it. A file the MCU's bootloader would
+  refuse (wrong sector CRCs) is not booted.
 - **Register tracing.** Every register the kernel touches is logged with the kernel function that touched it;
   polling loops become rules in `regs.txt` with a text change, not a QEMU rebuild.
 
@@ -148,6 +152,8 @@ Both print `RESULT PASS` or the failed checks.
 | Document | Contents |
 |---|---|
 | [docs/dra7-lite.md](docs/dra7-lite.md) | How the machine works, the device tree changes, the UI path, results and investigations |
+| [docs/mcu-link.md](docs/mcu-link.md) | The MCU machine (`samv71-lite`), the SPI link, crash signs, power and the screen, CAN, BAP, debugging the firmware |
+| [MCU reference](https://github.com/mofman/vw-rcd330-desay-b-version-air/blob/main/docs/mcu.md) (vw-rcd330-desay-b-version-air) | The link's messages, the car's CAN frames, BAP and the cluster, RDS, flashing risks, a real-car recording |
 | [Firmware README](https://github.com/mofman/vw-rcd330-desay-b-version-air/blob/main/firmware/README.md) (vw-rcd330-desay-b-version-air) | Where the stock update goes, and unpacking it |
 
 ## Disclaimer

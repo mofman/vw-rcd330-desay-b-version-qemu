@@ -1,0 +1,32 @@
+# samv71-lite register rules: ADDRESS [MASK] VALUE, or ADDRESS tx. See samv71-lite.c.
+# Addresses from the SAMV71 datasheet's memory map.
+
+# Clocks
+400e0668 0003ff4b    # PMC_SR: MOSCXTS, LOCKA, MCKRDY, LOCKU, PCKRDY0-7, MOSCSELS, MOSCRCS
+400e1824 80 80       # SUPC_SR: OSCSEL (32 kHz crystal selected)
+
+# UART0-4: SR TXRDY + TXEMPTY always; THR printed
+400e0814 202 202     # UART0_SR
+400e081c tx          # UART0_THR
+400e0a14 202 202     # UART1_SR
+400e0a1c tx          # UART1_THR
+400e1a14 202 202     # UART2_SR
+400e1a1c tx          # UART2_THR
+400e1c14 202 202     # UART3_SR
+400e1c1c tx          # UART3_THR
+400e1e14 202 202     # UART4_SR
+400e1e1c tx          # UART4_THR
+
+# USART0-2: CSR TXRDY + TXEMPTY always; THR printed
+40024014 202 202     # USART0_CSR
+4002401c tx          # USART0_THR
+40028014 202 202     # USART1_CSR
+4002801c tx          # USART1_THR
+4002c014 202 202     # USART2_CSR
+4002c01c tx          # USART2_THR
+
+# Inputs (PIO_PDSR, pin = port*32 + bit as the firmware's read_pin 0x429624 numbers them)
+400e0e3c 1 1         # PIOA_PDSR: PA0 high = wake line on (ignition). Low: the app sleeps at once (0x433844)
+
+# Other peripherals
+4007001c 1 1         # TRNG_ISR: DATRDY (TRNG_ODATA gives a fixed-seed sequence, in samv71-lite.c)

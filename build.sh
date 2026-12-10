@@ -18,9 +18,11 @@ if [ ! -d "$SRC" ]; then
     tar -C "$OUT/src" -xf "$tarball"
 fi
 
-# Add the machine (idempotent): source file, Kconfig entry and meson entry.
+# Add the machines (idempotent): source files, Kconfig entries and meson entries.
+# dra7-lite: the radio's main SoC. samv71-lite: its MCU (radio.bin).
 cp "$HERE/dra7-lite.c" "$SRC/hw/arm/dra7-lite.c"
-# Drop an older copy of the Kconfig entry (it is always last), then add the current one.
+cp "$HERE/samv71-lite.c" "$SRC/hw/arm/samv71-lite.c"
+# Drop an older copy of the Kconfig entries (they are always last), then add the current ones.
 awk '/^config DRA7_LITE$/ {exit} {print}' "$SRC/hw/arm/Kconfig" > "$SRC/hw/arm/Kconfig.new"
 mv "$SRC/hw/arm/Kconfig.new" "$SRC/hw/arm/Kconfig"
 cat >> "$SRC/hw/arm/Kconfig" <<'EOF'
@@ -31,14 +33,26 @@ config DRA7_LITE
     select A15MPCORE
     select SERIAL_MM
     select USB_DWC3
+
+config SAMV71_LITE
+    bool
+    default y
+    depends on TCG && ARM
+    select ARM_V7M
 EOF
 grep -q 'dra7-lite.c' "$SRC/hw/arm/meson.build" ||
     printf "arm_common_ss.add(when: 'CONFIG_DRA7_LITE', if_true: files('dra7-lite.c'))\n" >> "$SRC/hw/arm/meson.build"
+grep -q 'samv71-lite.c' "$SRC/hw/arm/meson.build" ||
+    printf "arm_common_ss.add(when: 'CONFIG_SAMV71_LITE', if_true: files('samv71-lite.c'))\n" >> "$SRC/hw/arm/meson.build"
 
 # Emulator-only: usb-storage takes vendorid= and productid=, so a disk can stand in for a device such as the
 # Wi-Fi dongle's driver disk (0bda:1a2b) in test-hotplug.py. Applied once.
 grep -q 'dra7-emu: stand in' "$SRC/hw/usb/dev-storage-classic.c" ||
     patch -d "$SRC" -p1 --forward < "$HERE/qemu-usb-storage-ids.patch"
+# samv71-lite: an M-profile MPU region whose base is not aligned to its size is used aligned down, as the
+# hardware does, instead of being ignored (the MCU firmware's SRAM region is set up that way). Applied once.
+grep -q 'dra7-emu: the MPU compares only' "$SRC/target/arm/ptw.c" ||
+    patch -d "$SRC" -p1 --forward < "$HERE/qemu-v7m-mpu-misaligned.patch"
 
 cd "$SRC"
 # slirp gives the emulated radio a network link to the Mac (QEMU user networking, brew install libslirp).

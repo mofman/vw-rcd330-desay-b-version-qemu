@@ -199,6 +199,10 @@ class Viewer(http.server.BaseHTTPRequestHandler):
                 events.append(dict(type="btn", data=dict(button="left", down=parts[3] == "down")))
             try:
                 with lock:
+                    if parts[3] == "down":
+                        # The position in a report of its own first: in one report the radio's kernel passes the button on
+                        # before the position, and the press lands where the last click was.
+                        command("input-send-event", {"events": events[:2]})
                     command("input-send-event", {"events": events})
             except (OSError, ValueError):
                 return self.send_error(503)
