@@ -1323,6 +1323,7 @@ typedef struct {
     int bus;
     uint32_t ir, ie, ils, ile, ndat[2], f0put, f0get, f0fill, f1put, f1get, f1fill, txbto, txbrp;
     qemu_irq irq[2];
+    QEMUTimer *tx_timer;                /* ends the pending transmissions (TXBRP) one frame time after the request */
 } SamCan;
 
 static SamCan sam_can[2] = {
@@ -1443,8 +1444,19 @@ static void sam_can_receive(SamCan *c, uint32_t id, int dlc, const uint8_t *data
     sam_can_update_irq(c);
 }
 
-static void sam_can_transmit(SamCan *c, uint32_t bits)
+/*
+ * TXBAR: as on the chip, an add request is taken at once (TXBAR reads 0) and the buffer is pending (TXBRP) until
+ * its frame is on the bus. The stock firmware sets a buffer's request with a read-modify-write of TXBAR and then
+ * checks TXBAR | TXBRP for its bit, so TXBAR must not read back old requests (they would be sent again) and TXBRP
+ * must show the new one. A request for a buffer still pending is ignored, and a new request clears its TXBTO.
+ * The frame time is fixed at that of an 8-byte standard frame on MCAN0: 111 bits with the interframe space, at the
+ * 100 kbit/s the firmware sets (NBTP 0x06090e03 on the 20 MHz CAN clock). Pending buffers go out together.
+ */
+#define SAM_CAN_FRAME_NS 1110000
+
+static void sam_can_tx_done(void *opaque)
 {
+    SamCan *c = opaque;
     uint32_t tbsa = sam_can_reg(c, 0xc0) & 0xfffc;
 
     for (int n = 0; n < 32; n++) {
@@ -1452,7 +1464,7 @@ static void sam_can_transmit(SamCan *c, uint32_t bits)
         uint32_t w0, id;
         int dlc;
 
-        if (!(bits & (1u << n))) {
+        if (!(c->txbrp & (1u << n))) {
             continue;
         }
         address_space_read(&address_space_memory, sam_can_ram(c, tbsa + n * 16), MEMTXATTRS_UNSPECIFIED, el, 16);
@@ -1463,7 +1475,21 @@ static void sam_can_transmit(SamCan *c, uint32_t bits)
         c->txbto |= 1u << n;
         c->ir |= 1u << 9;               /* TC */
     }
+    c->txbrp = 0;
     sam_can_update_irq(c);
+}
+
+static void sam_can_transmit(SamCan *c, uint32_t bits)
+{
+    bits &= ~c->txbrp;
+    if (!bits) {
+        return;
+    }
+    c->txbto &= ~bits;                  /* a new request clears the buffer's "transmission occurred" */
+    c->txbrp |= bits;
+    if (!timer_pending(c->tx_timer)) {
+        timer_mod(c->tx_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + SAM_CAN_FRAME_NS);
+    }
 }
 
 static uint64_t sam_can_read(void *opaque, hwaddr off, unsigned size)
@@ -1485,6 +1511,7 @@ static uint64_t sam_can_read(void *opaque, hwaddr off, unsigned size)
     case 0xb4: return c->f1fill | (c->f1get << 8) | (c->f1put << 16);
     case 0xc4: return 1u << 0;          /* TXFQS: one free element */
     case 0xcc: return c->txbrp;
+    case 0xd0: return 0;                /* TXBAR: requests are taken at once (see sam_can_tx_done) */
     case 0xd8: return c->txbto;
     default:   return sam_regs_read(NULL, c->base + off - SAMV71_REGS_BASE, size);
     }
@@ -1537,6 +1564,9 @@ static void sam_can_reset(void *opaque)
         SamCan *c = &sam_can[i];
         c->ir = c->ie = c->ils = c->ile = c->ndat[0] = c->ndat[1] = 0;
         c->f0put = c->f0get = c->f0fill = c->f1put = c->f1get = c->f1fill = c->txbto = c->txbrp = 0;
+        if (c->tx_timer) {
+            timer_del(c->tx_timer);
+        }
         sam_can_update_irq(c);
     }
 }
@@ -1551,6 +1581,7 @@ static void sam_can_init(MemoryRegion *sysmem, DeviceState *armv7m)
         memory_region_add_subregion(sysmem, sam_can[i].base, mr);
         sam_can[i].irq[0] = qdev_get_gpio_in(armv7m, pid[i][0]);
         sam_can[i].irq[1] = qdev_get_gpio_in(armv7m, pid[i][1]);
+        sam_can[i].tx_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sam_can_tx_done, &sam_can[i]);
     }
     qemu_register_reset(sam_can_reset, NULL);
 }
