@@ -123,6 +123,11 @@ MCAN0 is the car's CAN. The firmware accepts 33 IDs into dedicated RX buffers (`
 655 653 651 635 62D 62B 629 621 60E 5C1 575 571 56F 555 527 523 4DB 4DA 497 470 369 367 35B 359 2C1 291`) and
 `(id & 0x180) == 0` into FIFO 0; everything else is rejected. MCAN1 has a single filter.
 
+Sending is modelled as on the chip: a request written to TXBAR is taken at once (TXBAR reads 0), and the buffer
+stays pending in TXBRP for one frame time (1.11 ms, an 8-byte frame at the firmware's 100 kbit/s) before it goes
+out (TXBTO, then the TC interrupt). The firmware relies on both: it adds its request with a read-modify-write of
+TXBAR (`0x409742`), then looks for its bit in TXBAR or TXBRP (`0x40975a`) before it counts the frame as sent.
+
 The radio is **OSEK NM node `0x19`** (frames `0x439`: byte 0 the logical successor, byte 1 the opcode: 01 ring,
 02 alive, 04 limp home, 10 sleep indication). Alone on the bus it announces itself, goes to limp home, then
 sleep indication, and about 1 s later the CAN state machine powers the SoC down (`0x408b38`: CAN clock stop,
